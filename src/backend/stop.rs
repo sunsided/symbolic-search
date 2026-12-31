@@ -26,6 +26,7 @@ struct Check {
 
 impl Stop {
     /// Stops as soon as `ask` returns `true`.
+    #[must_use]
     pub fn when(ask: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         Self(Some(Arc::new(Check {
             ask: AssertUnwindSafe(Box::new(ask)),
