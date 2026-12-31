@@ -10,6 +10,7 @@ mod heuristics;
 mod oracle;
 mod properties;
 mod random;
+mod stop;
 
 use sas_plus::Task;
 use symbolic_search::{Config, Partitioning, Schedule, Solution, SymbolicTask, VariableOrder};

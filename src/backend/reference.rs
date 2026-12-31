@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use super::stop::Stop;
 use super::{Backend, BackendResult, Capacity, OutOfMemory};
 
 /// Index of the constant-false terminal.
@@ -45,6 +46,8 @@ struct Store {
     capacity: usize,
     /// Maximum number of computed-table entries before it is cleared.
     cache_capacity: usize,
+    /// Asked before every new node.
+    stop: Stop,
 }
 
 /// A reduced ordered BDD manager in plain Rust (see the module docs).
@@ -73,7 +76,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// [`OutOfMemory`] when a new node would exceed the capacity.
+    /// [`OutOfMemory`] when a new node would exceed the capacity, or on a
+    /// stop.
     fn mk(&mut self, var: u32, lo: u32, hi: u32) -> BackendResult<u32> {
         if lo == hi {
             return Ok(lo);
@@ -84,6 +88,7 @@ impl Store {
             return Ok(index);
         }
 
+        self.stop.check()?;
         if self.nodes.len() >= self.capacity {
             return Err(OutOfMemory);
         }
@@ -202,7 +207,11 @@ impl Store {
     }
 }
 
-impl super::sealed::Sealed for ReferenceBdd {}
+impl super::sealed::Sealed for ReferenceBdd {
+    fn set_stop(&mut self, stop: Stop) {
+        self.store.get_mut().stop = stop;
+    }
+}
 
 impl Backend for ReferenceBdd {
     type Set = ReferenceSet;
@@ -221,6 +230,7 @@ impl Backend for ReferenceBdd {
             ite_cache: HashMap::new(),
             capacity: capacity.nodes,
             cache_capacity: capacity.cache.max(1),
+            stop: Stop::default(),
         };
         for var in 0..num_vars {
             store.mk(var, FALSE, TRUE)?;

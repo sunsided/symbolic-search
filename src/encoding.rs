@@ -16,6 +16,7 @@
 
 use sas_plus::{Fact, State, Task, Value, VarId};
 
+use crate::backend::stop::Stop;
 use crate::order::VariableOrder;
 
 use crate::backend::{Backend, BackendResult};
@@ -60,8 +61,8 @@ impl Encoding {
     /// chosen by `order`.
     ///
     /// Returns `None` when the diagram would need more than `u32::MAX`
-    /// variables.
-    pub(crate) fn new(task: &Task, order: VariableOrder) -> Option<Self> {
+    /// variables. `stop` cuts the choice of the order short.
+    pub(crate) fn new(task: &Task, order: VariableOrder, stop: &Stop) -> Option<Self> {
         let mut vars: Vec<Bits> = task
             .variables
             .iter()
@@ -76,7 +77,7 @@ impl Encoding {
             .collect();
 
         let mut num_bits: u32 = 0;
-        for var in crate::order::order(task, order) {
+        for var in crate::order::order(task, order, stop) {
             vars[var].first = num_bits;
             num_bits = num_bits.checked_add(vars[var].width)?;
         }

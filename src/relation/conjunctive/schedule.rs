@@ -176,6 +176,7 @@ mod tests {
 
     use super::*;
     use crate::VariableOrder;
+    use crate::backend::stop::Stop;
 
     /// A conjunct over `support` owned by `owner`, without a diagram.
     fn conjunct(owner: VarId, support: &[VarId]) -> Conjunct<()> {
@@ -202,7 +203,7 @@ mod tests {
             axioms: vec![],
         };
 
-        Encoding::new(&task, VariableOrder::Task).unwrap()
+        Encoding::new(&task, VariableOrder::Task, &Stop::default()).unwrap()
     }
 
     /// Hand-checked: with `C_0 = {0, 1}`, `C_1 = {1}`, `C_2 = {2, 0}`, only

@@ -20,14 +20,20 @@
 
 mod bcdd;
 mod reference;
+pub(crate) mod stop;
 
 pub use bcdd::{Oxidd, OxiddRenaming, OxiddSet, OxiddVarSet};
 pub use reference::{ReferenceBdd, ReferenceRenaming, ReferenceSet, ReferenceVarSet};
 
 /// The seal of [`Backend`]: only this crate's backends implement it.
 pub(crate) mod sealed {
+    use super::stop::Stop;
+
     /// Implemented by every backend of this crate, and by nothing else.
-    pub trait Sealed {}
+    pub trait Sealed {
+        /// Makes every operation that may allocate nodes ask `stop` first.
+        fn set_stop(&mut self, stop: Stop);
+    }
 }
 
 /// The diagram manager ran out of node or cache capacity.

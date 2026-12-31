@@ -60,6 +60,8 @@ The [crate documentation](https://docs.rs/symbolic-search) has a complete exampl
   merge-and-shrink perimeters, resumable abstract searches per direction, separate concrete and abstract node
   limits, and an expansion and time budget (`SymbaConfig`). An exhausted budget reports the best plan found so far
   and a lower bound.
+- `SymbolicTask::new_until` takes a stop check (a deadline, a memory limit) that covers compiling the task and
+  every search, down to single BDD operations.
 - `Config::for_task` sizes the node table from the task; running out of nodes retries with a larger table up to
   `Config::max_node_capacity`.
 - The BDD library sits behind the sealed `backend::Backend` trait; `SymbolicTask::with_backend` also runs on
