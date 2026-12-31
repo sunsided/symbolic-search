@@ -484,6 +484,9 @@ if another crate needs it (see "Cross-crate needs").
   24 random tasks.
 - **Budgets.** Cut-offs at every budget from 0 to 39 expansions, with and
   without abstraction, report `lower_bound ≤ optimum ≤ best cost`.
+- **Stop check.** Runs stopped at 40 points spread over all their BDD
+  operations end there with `Error::Stopped`. Runs that also grow the node
+  table end with a stop or with the right answer.
 - **Unit tests.** Merged groups and conjunctive clusters step like the
   union of their operators;
   SymBA\* with node limits 1 to 16 installs informative (not

@@ -478,6 +478,7 @@ mod tests {
     use super::*;
     use crate::Config;
     use crate::backend::Oxidd;
+    use crate::backend::stop::Stop;
 
     /// Tiny tables and a random task with conditional effects.
     fn model(seed: u64) -> (sas_plus::Task, Model<Oxidd>) {
@@ -492,7 +493,7 @@ mod tests {
             cache_capacity: 1 << 8,
             ..Config::default()
         };
-        let model = Model::new(&task, &config).unwrap();
+        let model = Model::new(&task, &config, &Stop::default()).unwrap();
 
         (task, model)
     }
@@ -694,6 +695,7 @@ mod tuning {
     use super::*;
     use crate::Config;
     use crate::backend::Oxidd;
+    use crate::backend::stop::Stop;
 
     /// The solvable fixtures, parsed.
     fn fixtures() -> Vec<(&'static str, sas_plus::Task)> {
@@ -770,7 +772,7 @@ mod tuning {
     fn survey_large_tasks() {
         for seed in 0..40 {
             let task = large_task(seed);
-            let model = Model::<Oxidd>::new(&task, &large_config()).unwrap();
+            let model = Model::<Oxidd>::new(&task, &large_config(), &Stop::default()).unwrap();
             let start = Instant::now();
             let plain = SymbaConfig {
                 frontier_node_limit: usize::MAX,
@@ -863,7 +865,8 @@ mod tuning {
                 let mut stats = Stats::default();
                 for _ in 0..3 {
                     // A fresh manager per run: no warm operation cache.
-                    let model = Model::<Oxidd>::new(task, &large_config()).unwrap();
+                    let model =
+                        Model::<Oxidd>::new(task, &large_config(), &Stop::default()).unwrap();
                     let start = Instant::now();
                     stats = model.symba(&config).unwrap().1;
                     best = best.min(start.elapsed());
@@ -896,7 +899,7 @@ mod tuning {
             .map(|(name, task)| {
                 (
                     name,
-                    Model::<Oxidd>::new(&task, &Config::for_task(&task)).unwrap(),
+                    Model::<Oxidd>::new(&task, &Config::for_task(&task), &Stop::default()).unwrap(),
                 )
             })
             .collect();

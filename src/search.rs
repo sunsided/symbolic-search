@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use sas_plus::{Fact, OpId, State, Task, VarId};
 
 use crate::Error;
+use crate::backend::stop::Stop;
 use crate::backend::{Backend, Oxidd};
 use recipe::Recipe;
 
@@ -324,16 +325,30 @@ fn grow(config: Config) -> Option<Config> {
 ///
 /// # Errors
 ///
-/// The errors of [`SymbolicTask::new`].
+/// The errors of [`SymbolicTask::new_until`].
 fn compile_growing<B: Backend>(
     task: &Task,
     mut config: Config,
+    stop: &Stop,
 ) -> Result<(Config, Model<B>), Error> {
     loop {
-        match Model::new(task, &config) {
+        match stopped(Model::new(task, &config, stop), stop) {
             Err(Error::OutOfMemory) => config = grow(config).ok_or(Error::OutOfMemory)?,
             result => return Ok((config, result?)),
         }
+    }
+}
+
+/// `result`, with [`Error::OutOfMemory`] turned into [`Error::Stopped`] if
+/// `stop` has fired: backends report both alike.
+///
+/// # Errors
+///
+/// As `result`, and [`Error::Stopped`].
+fn stopped<T>(result: Result<T, Error>, stop: &Stop) -> Result<T, Error> {
+    match result {
+        Err(Error::OutOfMemory) if stop.has_fired() => Err(Error::Stopped),
+        result => result,
     }
 }
 
@@ -386,6 +401,8 @@ pub struct SymbolicTask<B: Backend = Oxidd> {
     task: Task,
     /// The configuration [`SymbolicTask::model`] was compiled with.
     config: Config,
+    /// The stop check that every model of the task asks.
+    stop: Stop,
     /// The largest model an out-of-memory retry built so far; every search
     /// and heuristic constructor starts there.
     grown: Mutex<Option<Arc<Grown<B>>>>,
@@ -432,6 +449,59 @@ impl SymbolicTask<Oxidd> {
     pub fn new(task: &Task, config: Config) -> Result<Self, Error> {
         Self::with_backend(task, config)
     }
+
+    /// [`SymbolicTask::new`] with a stop check for the compilation and for
+    /// every later search and heuristic of the task.
+    ///
+    /// `stop` is asked while the variables are ordered and before every
+    /// operation on decision diagrams, so it should be quick. Once it returns
+    /// `true`, the running call fails with [`Error::Stopped`], and so does
+    /// every later one. A single operation is never interrupted. It takes
+    /// longer the larger its diagrams are, from microseconds up to seconds
+    /// for diagrams of millions of nodes.
+    ///
+    /// # Errors
+    ///
+    /// As [`SymbolicTask::new`], and [`Error::Stopped`] when `stop` returns
+    /// `true` before the task is compiled.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::{Duration, Instant};
+    ///
+    /// use sas_plus::{Effect, Fact, Operator, State, Task, Variable};
+    /// use symbolic_search::{Config, Error, SymbolicTask};
+    ///
+    /// let task = Task {
+    ///     variables: vec![Variable::new("x", 2)],
+    ///     operators: vec![Operator {
+    ///         name: "flip".into(),
+    ///         pre: vec![Fact::new(0, 0)],
+    ///         eff: vec![Effect::new(Fact::new(0, 1))],
+    ///         cost: 3,
+    ///     }],
+    ///     initial: State(vec![0]),
+    ///     goal: vec![Fact::new(0, 1)],
+    ///     axioms: vec![],
+    /// };
+    /// let config = Config::for_task(&task);
+    ///
+    /// let deadline = Instant::now() + Duration::from_secs(60);
+    /// let symbolic = SymbolicTask::new_until(&task, config, move || Instant::now() >= deadline)?;
+    /// assert_eq!(symbolic.bidirectional_dijkstra()?.map(|s| s.cost), Some(3));
+    ///
+    /// let stopped = SymbolicTask::new_until(&task, config, || true);
+    /// assert_eq!(stopped.err(), Some(Error::Stopped));
+    /// # Ok::<(), Error>(())
+    /// ```
+    pub fn new_until(
+        task: &Task,
+        config: Config,
+        stop: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<Self, Error> {
+        Self::compile(task, config, Stop::when(stop))
+    }
 }
 
 impl<B: Backend> SymbolicTask<B> {
@@ -470,13 +540,23 @@ impl<B: Backend> SymbolicTask<B> {
     /// # Ok::<(), Error>(())
     /// ```
     pub fn with_backend(task: &Task, config: Config) -> Result<Self, Error> {
-        let (config, model) = compile_growing(task, config)?;
+        Self::compile(task, config, Stop::default())
+    }
+
+    /// Compiles `task` on backend `B`, with `stop` as its stop check.
+    ///
+    /// # Errors
+    ///
+    /// As [`SymbolicTask::new_until`].
+    fn compile(task: &Task, config: Config, stop: Stop) -> Result<Self, Error> {
+        let (config, model) = compile_growing(task, config, &stop)?;
 
         Ok(Self {
             model,
             id: NEXT_TASK_ID.fetch_add(1, Ordering::Relaxed),
             task: task.clone(),
             config,
+            stop,
             grown: Mutex::new(None),
         })
     }
@@ -496,8 +576,10 @@ impl<B: Backend> SymbolicTask<B> {
     /// # Errors
     ///
     /// Any error of `search`; [`Error::OutOfMemory`] only past the cap.
+    /// [`Error::Stopped`] when the stop check fires.
     fn retrying<T>(&self, search: impl Fn(&Model<B>) -> Result<T, Error>) -> Result<T, Error> {
         let grown = self.grown_model();
+        let search = |model: &Model<B>| stopped(search(model), &self.stop);
         let (mut config, result) = match &grown {
             Some(g) => (g.config, search(&g.model)),
             None => (self.config, search(&self.model)),
@@ -508,7 +590,7 @@ impl<B: Backend> SymbolicTask<B> {
 
         loop {
             config = grow(config).ok_or(Error::OutOfMemory)?;
-            let (grown_config, model) = compile_growing(&self.task, config)?;
+            let (grown_config, model) = compile_growing(&self.task, config, &self.stop)?;
             config = grown_config;
             let result = search(&model);
             self.remember(Grown { config, model });

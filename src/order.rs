@@ -15,6 +15,8 @@
 
 use sas_plus::{CausalGraph, Task, VarId};
 
+use crate::backend::stop::Stop;
+
 /// How the SAS+ variables are ordered in the decision diagram.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -33,17 +35,19 @@ pub enum VariableOrder {
 /// handful of sweeps.
 const MAX_SWEEPS: usize = 32;
 
-/// The variables of `task` in diagram order, topmost first.
-pub(crate) fn order(task: &Task, kind: VariableOrder) -> Vec<VarId> {
+/// The variables of `task` in diagram order, topmost first. When `stop`
+/// fires, the best order so far.
+pub(crate) fn order(task: &Task, kind: VariableOrder, stop: &Stop) -> Vec<VarId> {
     let task_order: Vec<VarId> = (0..task.num_variables()).collect();
     match kind {
         VariableOrder::Task => task_order,
-        VariableOrder::Gamer => gamer(task, task_order),
+        VariableOrder::Gamer => gamer(task, task_order, stop),
     }
 }
 
-/// Swap hill climbing on the Gamer objective, starting from `start`.
-fn gamer(task: &Task, start: Vec<VarId>) -> Vec<VarId> {
+/// Swap hill climbing on the Gamer objective, starting from `start`,
+/// until `stop` fires.
+fn gamer(task: &Task, start: Vec<VarId>, stop: &Stop) -> Vec<VarId> {
     let neighbours = undirected_causal_graph(task);
     let mut order = start;
     let mut position: Vec<usize> = vec![0; order.len()];
@@ -52,7 +56,7 @@ fn gamer(task: &Task, start: Vec<VarId>) -> Vec<VarId> {
     }
 
     for _ in 0..MAX_SWEEPS {
-        if !improving_sweep(&neighbours, &mut order, &mut position) {
+        if !improving_sweep(&neighbours, &mut order, &mut position, stop) {
             break;
         }
     }
@@ -80,10 +84,20 @@ fn undirected_causal_graph(task: &Task) -> Vec<Vec<VarId>> {
 }
 
 /// Tries every swap of two positions once and keeps each swap that lowers
-/// the objective. Returns whether anything changed.
-fn improving_sweep(neighbours: &[Vec<VarId>], order: &mut [VarId], position: &mut [usize]) -> bool {
+/// the objective. Returns whether to go on: something changed, and `stop`
+/// has not fired.
+fn improving_sweep(
+    neighbours: &[Vec<VarId>],
+    order: &mut [VarId],
+    position: &mut [usize],
+    stop: &Stop,
+) -> bool {
     let mut improved = false;
     for i in 0..order.len() {
+        if stop.check().is_err() {
+            return false;
+        }
+
         for j in i + 1..order.len() {
             let (u, v) = (order[i], order[j]);
             if swap_gain(neighbours, position, u, v) > 0 {
@@ -160,7 +174,7 @@ mod tests {
         let task = far_apart();
         let neighbours = undirected_causal_graph(&task);
 
-        let order = order(&task, VariableOrder::Gamer);
+        let order = order(&task, VariableOrder::Gamer, &Stop::default());
 
         assert_eq!(objective(&neighbours, &order), 2);
         let mut sorted = order.clone();
@@ -171,6 +185,9 @@ mod tests {
     /// The task order is the identity.
     #[test]
     fn task_order_is_identity() {
-        assert_eq!(order(&far_apart(), VariableOrder::Task), [0, 1, 2, 3]);
+        assert_eq!(
+            order(&far_apart(), VariableOrder::Task, &Stop::default()),
+            [0, 1, 2, 3]
+        );
     }
 }

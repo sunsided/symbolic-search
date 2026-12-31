@@ -297,6 +297,7 @@ pub(crate) fn perimeter_of<B: Backend>(
 mod tests {
     use super::*;
     use crate::backend::Oxidd;
+    use crate::backend::stop::Stop;
     use crate::{AbstractionHierarchy, Config};
 
     /// Tiny tables and a random task with conditional effects and wide
@@ -314,7 +315,7 @@ mod tests {
             ..Config::default()
         };
 
-        Model::new(&task, &config).unwrap()
+        Model::new(&task, &config, &Stop::default()).unwrap()
     }
 
     /// Whether `lower ≤ upper` on every valid state, with dead ends as

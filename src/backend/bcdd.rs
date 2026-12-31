@@ -12,6 +12,7 @@ use oxidd::{
     ManagerRef, Subst,
 };
 
+use super::stop::Stop;
 use super::{Backend, BackendResult, Capacity, OutOfMemory};
 
 /// A BCDD manager plus the literal of every variable, created up front.
@@ -20,6 +21,8 @@ pub struct Oxidd {
     manager: BCDDManagerRef,
     /// `literals[i]` is the positive literal of variable `i`.
     literals: Vec<BCDDFunction>,
+    /// Asked before every operation that may allocate nodes.
+    stop: Stop,
 }
 
 /// A set of states on the [`Oxidd`] backend: an opaque handle to a
@@ -34,13 +37,27 @@ pub struct OxiddVarSet(BCDDFunction);
 /// A prebuilt variable renaming on the [`Oxidd`] backend.
 pub struct OxiddRenaming(Subst<BCDDFunction>);
 
-/// Maps an `oxidd` allocation failure onto the backend error and wraps the
-/// function.
-fn checked(result: AllocResult<BCDDFunction>) -> BackendResult<OxiddSet> {
-    result.map(OxiddSet).map_err(|_| OutOfMemory)
+impl super::sealed::Sealed for Oxidd {
+    fn set_stop(&mut self, stop: Stop) {
+        self.stop = stop;
+    }
 }
 
-impl super::sealed::Sealed for Oxidd {}
+impl Oxidd {
+    /// Runs `operation` unless the caller wants to stop.
+    ///
+    /// # Errors
+    ///
+    /// [`OutOfMemory`] when the node table is full or on a stop.
+    fn checked(
+        &self,
+        operation: impl FnOnce() -> AllocResult<BCDDFunction>,
+    ) -> BackendResult<OxiddSet> {
+        self.stop.check()?;
+
+        operation().map(OxiddSet).map_err(|_| OutOfMemory)
+    }
+}
 
 impl Backend for Oxidd {
     type Set = OxiddSet;
@@ -57,6 +74,7 @@ impl Backend for Oxidd {
         Ok(Self {
             manager,
             literals: literals.map_err(|_| OutOfMemory)?,
+            stop: Stop::default(),
         })
     }
 
@@ -75,15 +93,15 @@ impl Backend for Oxidd {
     }
 
     fn not(&self, a: &OxiddSet) -> BackendResult<OxiddSet> {
-        checked(a.0.not())
+        self.checked(|| a.0.not())
     }
 
     fn and(&self, a: &OxiddSet, b: &OxiddSet) -> BackendResult<OxiddSet> {
-        checked(a.0.and(&b.0))
+        self.checked(|| a.0.and(&b.0))
     }
 
     fn or(&self, a: &OxiddSet, b: &OxiddSet) -> BackendResult<OxiddSet> {
-        checked(a.0.or(&b.0))
+        self.checked(|| a.0.or(&b.0))
     }
 
     fn ite(
@@ -92,7 +110,7 @@ impl Backend for Oxidd {
         then: &OxiddSet,
         otherwise: &OxiddSet,
     ) -> BackendResult<OxiddSet> {
-        checked(cond.0.ite(&then.0, &otherwise.0))
+        self.checked(|| cond.0.ite(&then.0, &otherwise.0))
     }
 
     fn var_set(&self, vars: &[u32]) -> BackendResult<OxiddVarSet> {
@@ -110,11 +128,11 @@ impl Backend for Oxidd {
         b: &OxiddSet,
         vars: &OxiddVarSet,
     ) -> BackendResult<OxiddSet> {
-        checked(a.0.apply_exists(BooleanOperator::And, &b.0, &vars.0))
+        self.checked(|| a.0.apply_exists(BooleanOperator::And, &b.0, &vars.0))
     }
 
     fn exists(&self, a: &OxiddSet, vars: &OxiddVarSet) -> BackendResult<OxiddSet> {
-        checked(a.0.exists(&vars.0))
+        self.checked(|| a.0.exists(&vars.0))
     }
 
     fn renaming(&self, from: &[u32], to: &[u32]) -> OxiddRenaming {
@@ -126,7 +144,7 @@ impl Backend for Oxidd {
     }
 
     fn rename(&self, a: &OxiddSet, renaming: &OxiddRenaming) -> BackendResult<OxiddSet> {
-        checked(a.0.substitute(&renaming.0))
+        self.checked(|| a.0.substitute(&renaming.0))
     }
 
     fn is_empty(&self, a: &OxiddSet) -> bool {

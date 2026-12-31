@@ -27,6 +27,7 @@ mod symba;
 
 use sas_plus::{OpId, Task};
 
+use crate::backend::stop::Stop;
 use crate::backend::{Backend, BackendResult, Capacity};
 use crate::encoding::Encoding;
 use crate::relation::{self, Relation};
@@ -99,6 +100,7 @@ pub(crate) struct Model<B: Backend> {
 
 impl<B: Backend> Model<B> {
     /// Compiles `task` into diagrams with the limits and options of `config`.
+    /// The compilation and all later work on the model ask `stop`.
     ///
     /// # Errors
     ///
@@ -106,19 +108,21 @@ impl<B: Backend> Model<B> {
     /// - [`Error::Axioms`] when the task has derived variables.
     /// - [`Error::TooManyBits`] when the encoding exceeds `u32::MAX` diagram variables.
     /// - [`Error::OutOfMemory`] when the diagrams do not fit into the
-    ///   configured capacity.
-    pub(crate) fn new(task: &Task, config: &Config) -> Result<Self, Error> {
+    ///   configured capacity, or when `stop` fires.
+    pub(crate) fn new(task: &Task, config: &Config, stop: &Stop) -> Result<Self, Error> {
         task.validate().map_err(Error::InvalidTask)?;
         if !task.axioms.is_empty() || task.variables.iter().any(sas_plus::Variable::is_derived) {
             return Err(Error::Axioms);
         }
 
-        let encoding = Encoding::new(task, config.variable_order).ok_or(Error::TooManyBits)?;
+        let encoding =
+            Encoding::new(task, config.variable_order, stop).ok_or(Error::TooManyBits)?;
         let capacity = Capacity {
             nodes: config.node_capacity,
             cache: config.cache_capacity,
         };
-        let backend = B::new(encoding.num_diagram_vars(), capacity)?;
+        let mut backend = B::new(encoding.num_diagram_vars(), capacity)?;
+        backend.set_stop(stop.clone());
 
         let operators = task
             .operators
@@ -460,7 +464,7 @@ mod tests {
             goal: vec![Fact::new(0, 2)],
             axioms: vec![],
         };
-        let model = Model::<Oxidd>::new(&task, &tiny_config()).unwrap();
+        let model = Model::<Oxidd>::new(&task, &tiny_config(), &Stop::default()).unwrap();
         let b = &model.backend;
 
         let found = model
@@ -498,7 +502,7 @@ mod tests {
                 merge_node_limit: usize::MAX,
                 ..tiny_config()
             };
-            let model = Model::<Oxidd>::new(&random(seed), &config).unwrap();
+            let model = Model::<Oxidd>::new(&random(seed), &config, &Stop::default()).unwrap();
             let b = &model.backend;
             let all = model.encoding.all_valid(b).unwrap();
             assert!(model.concrete.groups.len() < model.operators.len());
@@ -563,7 +567,7 @@ mod tests {
                     },
                     ..tiny_config()
                 };
-                let model = Model::<Oxidd>::new(&task, &config).unwrap();
+                let model = Model::<Oxidd>::new(&task, &config, &Stop::default()).unwrap();
                 assert_eq!(model.concrete.groups.len(), model.operators.len());
                 split_with_conditions +=
                     usize::from(limit == 0 && task.operators.iter().any(has_cross_condition));
@@ -606,7 +610,7 @@ mod tests {
                     },
                     ..tiny_config()
                 };
-                let model = Model::<Oxidd>::new(&task, &config).unwrap();
+                let model = Model::<Oxidd>::new(&task, &config, &Stop::default()).unwrap();
                 let b = &model.backend;
                 let (mut peak, mut counts) = (0, Vec::new());
                 for states in probe_sets(&model) {
@@ -675,7 +679,7 @@ mod tests {
             },
             ..tiny_config()
         };
-        let model = Model::<Oxidd>::new(&task, &config).unwrap();
+        let model = Model::<Oxidd>::new(&task, &config, &Stop::default()).unwrap();
 
         assert_eq!(model.concrete.groups[0].cluster_count(), 3);
         assert!(has_cross_condition(&task.operators[0]));
@@ -700,7 +704,7 @@ mod tests {
             let mut installed = 0;
             for seed in 0..16 {
                 let task = random(seed);
-                let model = Model::<Oxidd>::new(&task, &tiny_config()).unwrap();
+                let model = Model::<Oxidd>::new(&task, &tiny_config(), &Stop::default()).unwrap();
 
                 let config = SymbaConfig {
                     frontier_node_limit: limit,
