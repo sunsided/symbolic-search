@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/sunsided/symbolic-search/compare/v0.1.2...v0.2.0) - 2026-12-31
+
+### Added
+
+- Add a stop check to compiling and searching ([#16](https://github.com/sunsided/symbolic-search/pull/16))
+- Add a stop check to compiling and searching
+
+### Changed
+
+- Mark Stop::when as must_use
+
 ## [0.1.2](https://github.com/sunsided/symbolic-search/compare/v0.1.1...v0.1.2) - 2026-12-28
 
 ### Changed
